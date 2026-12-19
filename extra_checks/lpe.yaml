@@ -6,6 +6,9 @@
 - name: DirtyFrag
   script: lpe_scripts/dirtyfrag_check.sh
 
+- name: DirtyWrap
+  script: lpe_scripts/dirtywrap_check.sh
+
 - name: FDPWN
   script: lpe_scripts/fdpwn_check.sh
 
