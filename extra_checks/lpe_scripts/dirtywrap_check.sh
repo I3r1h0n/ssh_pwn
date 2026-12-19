@@ -19,6 +19,10 @@
 # (SLES 12 = 4.12, RHEL 7 = 3.10) never got it. Distro kernels carry
 # build revisions, so we compare only major.minor and treat the range
 # conservatively.
+#
+# The verdict is about the kernel, not the current runtime state: if tls is
+# present but not loaded, we still report VULNERABLE, with a note, since the
+# exploit can load the module itself.
 
 mod_available() {
     modinfo "$1" >/dev/null 2>&1 && return 0
@@ -32,6 +36,20 @@ mod_available() {
 if ! mod_available tls; then
     echo "NOT VULNERABLE: tls (kTLS) module not available"
     exit 1
+fi
+
+# Is tls currently active? This does not change the verdict - the exploit
+# can load the module itself - but if it is neither loaded nor built into
+# the kernel, the operator may need root to modprobe it first (e.g. when
+# unprivileged autoload is blocked by AppArmor's userns restriction).
+if grep -q "^tls " /proc/modules 2>/dev/null; then
+    tls_state="tls loaded"
+elif grep -q 'CONFIG_TLS=y' /boot/config-$(uname -r) 2>/dev/null \
+    || grep -q 'CONFIG_TLS=y' /lib/modules/$(uname -r)/config 2>/dev/null \
+    || zcat /proc/config.gz 2>/dev/null | grep -q 'CONFIG_TLS=y'; then
+    tls_state="tls built-in"
+else
+    tls_state="tls not loaded"
 fi
 
 kver=$(uname -r)
@@ -61,7 +79,7 @@ fi
 
 # In range. Compare the build date against the Dec 14 2026 stable fix.
 vinfo=$(uname -v)
-bdate=$(echo "$vinfo" | grep -oE '[A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+A-Za-z0-9]+ [0-9]{4}')
+bdate=$(echo "$vinfo" | grep -oE '[A-Z][a-z]{2} {1,2}[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+A-Za-z0-9]+ [0-9]{4}')
 [ -z "$bdate" ] && bdate=$(echo "$vinfo" | grep -oE '[0-9]{1,2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+A-Za-z0-9]+')
 
 bts=$(date -d "$bdate" +%s 2>/dev/null)
@@ -75,10 +93,10 @@ else
 fi
 
 if [ -z "$bdate" ] || [ -z "$bts" ]; then
-    echo "VULNERABLE: kernel $kver (could not determine build date; $route)"
+    echo "VULNERABLE: kernel $kver (could not determine build date; $route; $tls_state)"
     exit 0
 elif [ "$bts" -lt "$pts" ] 2>/dev/null; then
-    echo "VULNERABLE: kernel $kver built $bdate ($route)"
+    echo "VULNERABLE: kernel $kver built $bdate ($route; $tls_state)"
     exit 0
 else
     echo "NOT VULNERABLE: kernel $kver built $bdate (after Dec 14 2026 fix)"
